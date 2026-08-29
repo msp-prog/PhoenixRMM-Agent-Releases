@@ -1,0 +1,109 @@
+name: Build Nimbus Agent MSI
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      agent_exe_url:
+        description: HTTPS URL to Nimbus-Agent.exe (manual runs only)
+        required: false
+        type: string
+      version:
+        description: MSI version, for example 0.9.5
+        required: false
+        default: 0.9.5
+        type: string
+      release_tag:
+        description: Optional existing release tag to receive Nimbus-Agent.msi
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-msi:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout packaging files
+        uses: actions/checkout@v4
+
+      - name: Resolve version and agent executable
+        id: resolve
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_URL: ${{ inputs.agent_exe_url }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          New-Item -ItemType Directory -Force -Path staging | Out-Null
+
+          if ($env:EVENT_NAME -eq 'release') {
+            $tag = $env:RELEASE_TAG
+            $version = $tag.TrimStart('v')
+            gh release download $tag --pattern "Nimbus-Agent.exe" --dir staging
+            if ($LASTEXITCODE -ne 0) {
+              throw "Release $tag must contain Nimbus-Agent.exe before the MSI can be built."
+            }
+            "release_tag=$tag" >> $env:GITHUB_OUTPUT
+          } else {
+            $version = $env:INPUT_VERSION
+            if ([string]::IsNullOrWhiteSpace($env:INPUT_URL)) {
+              throw "agent_exe_url is required for a manual run."
+            }
+            if (-not $env:INPUT_URL.StartsWith('https://')) {
+              throw "agent_exe_url must use HTTPS."
+            }
+            Invoke-WebRequest -Uri $env:INPUT_URL -OutFile staging\Nimbus-Agent.exe
+            "release_tag=$env:INPUT_RELEASE_TAG" >> $env:GITHUB_OUTPUT
+          }
+
+          if (-not ($version -match '^\d+\.\d+\.\d+$')) {
+            throw "Version must be in x.y.z format."
+          }
+          if (-not (Test-Path staging\Nimbus-Agent.exe)) {
+            throw "Nimbus-Agent.exe was not downloaded."
+          }
+
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Install WiX Toolset
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 4.0.6
+          "$env:USERPROFILE\.dotnet\tools" >> $env:GITHUB_PATH
+
+      - name: Build canonical Nimbus Agent MSI
+        shell: pwsh
+        run: |
+          wix build `
+            -arch x64 `
+            -d "AgentExe=${{ github.workspace }}\staging\Nimbus-Agent.exe" `
+            -d "BackendUrl=https://ic-rmm-backend.onrender.com" `
+            -d "ProductVersion=${{ steps.resolve.outputs.version }}" `
+            -o "${{ github.workspace }}\Nimbus-Agent.msi" `
+            "${{ github.workspace }}\packaging\NimbusAgent.wxs"
+
+          if (-not (Test-Path "${{ github.workspace }}\Nimbus-Agent.msi")) {
+            throw "Nimbus-Agent.msi was not created."
+          }
+          Get-FileHash "${{ github.workspace }}\Nimbus-Agent.msi" -Algorithm SHA256
+
+      - name: Upload MSI workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nimbus-Agent-${{ steps.resolve.outputs.version }}
+          path: Nimbus-Agent.msi
+          if-no-files-found: error
+
+      - name: Attach MSI to release
+        if: steps.resolve.outputs.release_tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ steps.resolve.outputs.release_tag }}" Nimbus-Agent.msi --clobber
