@@ -1,1 +1,65 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Nimbus Agent"
+           Manufacturer="Inner Cloud"
+           Version="$(ProductVersion)"
+           UpgradeCode="14C5D67C-DDA5-4B97-84F3-25F84D6ABE2D"
+           Language="1033"
+           Scope="perMachine">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Nimbus Agent is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="DIR_Nimbus" Name="Nimbus">
+        <Directory Id="INSTALLFOLDER" Name="Agent">
+          <Component Id="cmpNimbusAgent" Guid="*">
+            <File Id="filNimbusAgent" Source="$(AgentExe)" Name="Nimbus-Agent.exe" KeyPath="yes" />
+
+            <ServiceInstall Id="svcNimbusAgent"
+                            Name="NimbusAgent"
+                            DisplayName="Nimbus Agent"
+                            Description="Nimbus endpoint monitoring and management agent"
+                            Type="ownProcess"
+                            Start="auto"
+                            ErrorControl="normal"
+                            Account="LocalSystem"
+                            Vital="yes" />
+
+            <ServiceControl Id="ctlNimbusAgent"
+                            Name="NimbusAgent"
+                            Start="install"
+                            Stop="both"
+                            Remove="uninstall"
+                            Wait="yes" />
+
+            <RegistryValue Root="HKLM"
+                           Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+                           Name="NimbusAgentTray"
+                           Type="string"
+                           Value="&quot;[INSTALLFOLDER]Nimbus-Agent.exe&quot; tray"
+                           KeyPath="no" />
+
+            <RegistryValue Root="HKLM"
+                           Key="SOFTWARE\Inner Cloud\Nimbus Agent\Bootstrap"
+                           Name="BackendURL"
+                           Type="string"
+                           Value="$(BackendUrl)"
+                           KeyPath="no" />
+
+            <RegistryValue Root="HKLM"
+                           Key="SOFTWARE\Inner Cloud\Nimbus Agent\Bootstrap"
+                           Name="InstallerSource"
+                           Type="string"
+                           Value="[OriginalDatabase]"
+                           KeyPath="no" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="Nimbus Agent" Level="1">
+      <ComponentRef Id="cmpNimbusAgent" />
+    </Feature>
+  </Package>
+</Wix>
 
